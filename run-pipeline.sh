@@ -13,5 +13,6 @@ for i in $(seq 1 60); do
   sleep 2
 done
 echo "Verifying pipeline..."
-docker run --rm --network risk-net -v "$ROOT/risk-pipeline":/work -w /work \
+docker run --rm --network risk-net -e PIPELINE_API_KEY="${PIPELINE_API_KEY:-}" \
+  -v "$ROOT/risk-pipeline":/work -w /work \
   python:3.12-slim python tests/verify_pipeline.py

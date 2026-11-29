@@ -114,6 +114,14 @@ class EngineHolder:
             connection.execute(text("""
                 DO $$
                 BEGIN
+                  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'student_features_pkey') THEN
+                    ALTER TABLE "student_features" ADD PRIMARY KEY ("tenant_id", "student_id");
+                  END IF;
+                END $$;
+            """))
+            connection.execute(text("""
+                DO $$
+                BEGIN
                   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uq_feature_student') THEN
                     ALTER TABLE "student_features" ADD CONSTRAINT "uq_feature_student"
                       UNIQUE ("tenant_id", "student_id");

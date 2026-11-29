@@ -64,8 +64,8 @@ def publish(producer: Producer, topic: str, key: str, value: dict) -> bool:
 
     try:
         producer.produce(topic, key=key, value=payload, callback=callback)
-        producer.flush(10)
-        if delivered["error"] is not None:
+        remaining = producer.flush(10)
+        if delivered["error"] is not None or remaining:
             return False
         return True
     except Exception as exc:
@@ -194,7 +194,7 @@ def relay_outbox_once(producer: Producer, limit: int = 200) -> int:
                 sent += 1
             else:
                 row.attempts += 1
-        if sent:
+        if sent or any(row.attempts > 0 for row in rows):
             db.commit()
     return sent
 

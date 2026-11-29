@@ -55,10 +55,13 @@ def process(msg, consumer, producer) -> None:
             digest = Digest(id=str(uuid.uuid4()), tenant_id=tenant, period=period,
                             student_ids=[], details=[], message="", sent=False)
             db.add(digest)
+        previous = next((d for d in digest.details if d.get("student_id") == sid), None)
         details = [d for d in digest.details if d.get("student_id") != sid]
-        if level in ("high", "critical") or not details:
+        if previous is None or score > float(previous.get("score", 0)):
             details.append({"student_id": sid, "score": score, "level": level,
-                        "factors": data.get("factors") if isinstance(data.get("factors"), dict) else {}})
+                            "factors": data.get("factors") if isinstance(data.get("factors"), dict) else {}})
+        else:
+            details.append(previous)
         digest.details = sorted(details, key=lambda d: -d["score"])[:200]
         digest.student_ids = [d["student_id"] for d in digest.details]
         digest.message = (f"{len(digest.student_ids)} students are sliding in {period} "

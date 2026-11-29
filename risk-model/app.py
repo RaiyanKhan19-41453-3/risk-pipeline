@@ -66,8 +66,8 @@ def load_model():
 
 
 def vector(features: dict) -> np.ndarray:
-    values = [safe_float(features.get(name), low=0, high=1e6) for name in FEATURES]
-    values[0] = min(values[0], 100.0)
+    values = [safe_float(features.get(name)) for name in FEATURES]
+    values[0] = max(0.0, min(values[0], 100.0))
     values[1] = min(values[1], 90.0)
     values[2] = max(-40.0, min(values[2], 40.0))
     values[3] = max(0.0, min(values[3], 1.0))

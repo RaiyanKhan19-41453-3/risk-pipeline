@@ -124,19 +124,19 @@ call(MAIN, "/api/invoices", {
     "discount": 0, "taxPercent": 0, "discountCode": None,
     "dueDate": (date.today() - __import__("datetime").timedelta(days=200)).isoformat(),
 }, token=token)
-call(MAIN, "/api/jobs/invoice-overdue", {}, token=token)
+overdue = call(MAIN, "/api/jobs/invoice-overdue", {}, token=token)
+check("overdue detection accepted", bool(overdue.get("detected")), str(overdue)[:80])
 call(MAIN, "/api/jobs/outbox/dispatch", {}, token=token)
-check("overdue detection accepted", True)
 
 # 3. result.published — push an exam result with a weak score through the webhook.
 exam_id = str(uuid.uuid4())
-call(MAIN, "/api/integrations/exam-results", {
+result_response = call(MAIN, "/api/integrations/exam-results", {
     "tenantId": tenant, "examId": exam_id, "candidateIds": [student],
     "publishedCount": 1, "eventId": str(uuid.uuid4()),
     "scores": [{"candidateId": student, "score": 35}],
 }, headers={"X-Integration-Key": "dev-integration-key"}, token=token)
+check("result webhook accepted", result_response.get("notified") == 1, str(result_response)[:80])
 call(MAIN, "/api/jobs/outbox/dispatch", {}, token=token)
-check("result webhook accepted", True)
 
 # 4. feature rows must reflect all three event types.
 def features_ready():
