@@ -3,55 +3,20 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Risk trends</title>
-  <style>
-    :root{font-family:system-ui,sans-serif;color:#17202a;background:#f6f8fa}
-    body{margin:0;padding:24px;max-width:1100px;margin:auto}
-    h1{margin-bottom:4px}.sub{color:#667085;margin-bottom:24px}
-    .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:24px}
-    .card{background:#fff;border:1px solid #e4e7ec;border-radius:10px;padding:16px}
-    .card b{display:block;font-size:28px;margin-top:6px}
-    table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e4e7ec;border-radius:10px;overflow:hidden}
-    th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #eef0f2;font-size:14px}
-    th{background:#f9fafb;color:#475467;font-weight:600}
-    .pill{padding:2px 8px;border-radius:99px;font-size:12px;font-weight:600}
-    .low{background:#ecfdf3;color:#027a48}.medium{background:#fffaeb;color:#b54708}
-    .high{background:#fff4e5;color:#b93815}.critical{background:#fef3f2;color:#b42318}
-    input{padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px;margin-bottom:12px;width:320px}
-    .bar{height:6px;background:#e4e7ec;border-radius:9px;width:120px}.bar>i{display:block;height:6px;border-radius:9px;background:#f04438}
-  </style>
+  <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
   <h1>Student risk trends</h1>
   <div class="sub">XGBoost scores from the feature pipeline · click a student to see their history</div>
   <div class="cards" id="cards"></div>
-  <input id="filter" placeholder="Filter by student id (optional)">
-  <table><thead><tr><th>Student</th><th>Score</th><th>Level</th><th>Model</th><th>Scored at</th></tr></thead><tbody id="rows"></tbody></table>
-  <h3 style="margin-top:28px">History</h3>
+  <div class="bar">
+    <input id="key" type="password" placeholder="Pipeline API key (if configured)">
+    <input id="filter" placeholder="Filter by student id">
+  </div>
+  <table><thead><tr><th>Student</th><th>Score</th><th>Level</th><th>Model</th><th>Scored at</th></tr></thead>
+    <tbody id="rows"></tbody></table>
+  <h3>History</h3>
   <div id="history" class="sub">Select a student row</div>
-  <script>
-    const get = async u => (await fetch(u)).json();
-    const esc = s => String(s).replace(/[<>]/g, '');
-    async function load(){
-      const s = await get('/risk/summary');
-      document.getElementById('cards').innerHTML = [
-        ['Students', s.students], ['Scores', s.total_scores],
-        ['Average', s.average_score], ['High + critical', (s.by_level.high||0)+(s.by_level.critical||0)]
-      ].map(([k,v])=>`<div class="card">${k}<b>${v}</b></div>`).join('');
-      const q = document.getElementById('filter').value.trim();
-      const rows = await get('/risk/latest?limit=100' + (q ? '&level=' : ''));
-      const filtered = q ? rows.filter(r=>r.student_id.includes(q)) : rows;
-      document.getElementById('rows').innerHTML = filtered.map(r=>`<tr data-id="${esc(r.student_id)}" style="cursor:pointer">
-        <td>${esc(r.student_id)}</td>
-        <td><div class="bar"><i style="width:${r.score}%"></i></div>${r.score}</td>
-        <td><span class="pill ${r.level}">${r.level}</span></td>
-        <td>${esc(r.model_version)}</td><td>${new Date(r.scored_at).toLocaleString()}</td></tr>`).join('');
-      document.querySelectorAll('#rows tr').forEach(tr=>tr.onclick=async()=>{
-        const h = await get('/risk/history/'+tr.dataset.id);
-        document.getElementById('history').textContent = h.map(x=>`${new Date(x.scored_at).toLocaleString()} — ${x.score} ${x.level}`).join('  ·  ');
-      });
-    }
-    document.getElementById('filter').addEventListener('input', load);
-    load();
-  </script>
+  <script src="/assets/app.js"></script>
 </body>
 </html>

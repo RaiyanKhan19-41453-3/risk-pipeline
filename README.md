@@ -71,9 +71,12 @@ Open the dashboard at <http://localhost:8004/>.
 | `student.features_ready` | feature-pipeline | risk-model | student id |
 | `student.risk_scored` | risk-model | notification-svc | student id |
 
-Every consumer records `(topic, partition, offset)` in `processed_events` before committing,
-so restarts and replays do not double-apply effects. The platform's outbox message id becomes the
-producer event id, which feeds the existing inbox on webhook consumers.
+Every consumer records the producer's stable **event id** in `processed_event_ids`, so restarts and
+replays do not double-apply effects (Kafka offsets are deliberately not used as a dedupe key — they
+are reused when a dev broker is recreated). Malformed messages are dead-lettered to `pipeline.dlq`
+instead of killing a consumer, and downstream Kafka events are written to `outbox_events` in the
+same transaction as the database effect before a relay publishes them. The platform's outbox
+message id becomes the producer event id, which feeds the existing inbox on webhook consumers.
 
 ## Useful endpoints
 
@@ -88,7 +91,11 @@ curl http://localhost:8005/training-data
 
 ## Configuration
 
-See `.env.example`. `DIGEST_WEBHOOK` optionally forwards the monthly digest to another service.
+See `.env.example`. `PIPELINE_API_KEY` protects all data endpoints (health and the static dashboard
+stay public); `DIGEST_WEBHOOK` plus `DIGEST_WEBHOOK_KEY` optionally forwards an HMAC-signed monthly
+digest to another service. Kafka and Postgres are bound to localhost; topics are created explicitly
+by `kafka-init` with auto-create disabled. Each consumer exposes a heartbeat in `/health`, so a dead
+consumer is detected by the Docker healthcheck.
 
 ## Stopping
 

@@ -16,7 +16,12 @@ MODEL = "http://risk-model:8000"
 NOTIFY = "http://notification-svc:8000"
 REPORT = "http://report-svc:8000"
 FEEDBACK = "http://feedback-svc:8000"
-ADMIN = ("admin@star.local", "Password123!", "star-coaching")
+import os
+ADMIN = (os.getenv("ADMIN_EMAIL", "admin@star.local"),
+         os.getenv("ADMIN_PASSWORD", "Password123!"),
+         os.getenv("ADMIN_SLUG", "star-coaching"))
+API_KEY = os.getenv("PIPELINE_API_KEY", "")
+HEADERS = {"X-Pipeline-Key": API_KEY} if API_KEY else {}
 
 failures = 0
 
@@ -37,12 +42,25 @@ def call(base, path, body=None, token=None, method=None, headers=None):
         headers={
             "Content-Type": "application/json",
             **({"Authorization": "Bearer " + token} if token else {}),
+            **HEADERS,
             **(headers or {}),
         },
     )
     with urllib.request.urlopen(req, timeout=30) as response:
         raw = response.read().decode()
         return json.loads(raw) if raw else None
+
+
+def status_of(base, path, body=None, method=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(base + path, data=data,
+        method=method or ("POST" if data else "GET"),
+        headers={"Content-Type": "application/json", **HEADERS})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
 
 
 def wait_for(name, predicate, timeout=60):
@@ -62,10 +80,13 @@ def wait_for(name, predicate, timeout=60):
 token = call(MAIN, "/api/auth/login",
              {"email": ADMIN[0], "password": ADMIN[1], "tenantSlug": ADMIN[2]})["accessToken"]
 tenant = call(MAIN, "/api/auth/me", token=token)["tenantId"]
-students = [u for u in call(MAIN, "/api/users?pageSize=200", token=token)["items"]
-            if "Student" in u.get("roles", [])]
-check("students available", len(students) > 0, f"count={len(students)}")
-student = students[0]["id"]
+# Use a fresh student on every run so stale feature rows cannot make checks pass.
+fresh_email = f"risk-verify-{uuid.uuid4().hex[:10]}@star.local"
+student = call(MAIN, "/api/users/invite", {
+    "email": fresh_email, "firstName": "Risk", "lastName": "Verify",
+    "password": "Password123!", "roles": ["Student"],
+}, token=token)["id"]
+check("fresh student created", bool(student), student[:8])
 
 # 1. attendance.recorded — mark one present and four absent sessions for the same student.
 batches = call(MAIN, "/api/batches?pageSize=10", token=token)["items"]
@@ -82,12 +103,18 @@ def ignore_conflict(fn, *args, **kwargs):
 
 ignore_conflict(call, MAIN, f"/api/batches/{batch['id']}/enrollments",
                 {"studentId": student}, token=token)
+marks = 0
+present = 0
 for index, session in enumerate(sessions[:5]):
     status = 1 if index == 0 else 2  # Present once, Absent four times
-    ignore_conflict(call, MAIN, f"/api/sessions/{session['id']}/attendance",
-                    {"records": [{"studentId": student, "status": status,
-                                  "minutesLate": 0, "note": None}]}, token=token)
-check("attendance events generated", True, "1 present + 4 absent")
+    response = ignore_conflict(call, MAIN, f"/api/sessions/{session['id']}/attendance",
+                               {"records": [{"studentId": student, "status": status,
+                                             "minutesLate": 0, "note": None}]}, token=token)
+    if response:
+        marks += 1
+        present += 1 if status == 1 else 0
+expected_pct = round(100.0 * present / marks, 2) if marks else 0
+check("attendance events accepted", marks > 0, f"{marks} sessions, {present} present")
 
 # 2. invoice.overdue — create an invoice whose due date is in the past, then detect it.
 call(MAIN, "/api/invoices", {
@@ -99,7 +126,7 @@ call(MAIN, "/api/invoices", {
 }, token=token)
 call(MAIN, "/api/jobs/invoice-overdue", {}, token=token)
 call(MAIN, "/api/jobs/outbox/dispatch", {}, token=token)
-check("overdue event generated", True)
+check("overdue detection accepted", True)
 
 # 3. result.published — push an exam result with a weak score through the webhook.
 exam_id = str(uuid.uuid4())
@@ -107,16 +134,23 @@ call(MAIN, "/api/integrations/exam-results", {
     "tenantId": tenant, "examId": exam_id, "candidateIds": [student],
     "publishedCount": 1, "eventId": str(uuid.uuid4()),
     "scores": [{"candidateId": student, "score": 35}],
-}, headers={"X-Integration-Key": "dev-integration-key"})
+}, headers={"X-Integration-Key": "dev-integration-key"}, token=token)
 call(MAIN, "/api/jobs/outbox/dispatch", {}, token=token)
-check("result event generated", True)
+check("result webhook accepted", True)
 
 # 4. feature rows must reflect all three event types.
-features = wait_for("features reflect attendance, fees and marks", lambda: call(
-    REPORT, f"/features/{student}"))
+def features_ready():
+    value = call(REPORT, f"/features/{student}")
+    if isinstance(value, dict) and value.get("attendance_pct", 0) > 0 \
+            and value.get("fee_delinquency_days", 0) > 0 and value.get("avg_score", 0) > 0:
+        return value
+    return None
+
+
+features = wait_for("features reflect attendance, fees and marks", features_ready, timeout=120)
 if features:
-    check("attendance percentage dropped", features["attendance_pct"] == 20.0,
-          f"value={features['attendance_pct']}")
+    check("attendance percentage correct", features["attendance_pct"] == expected_pct,
+          f"value={features['attendance_pct']} expected={expected_pct}")
     check("fee delinquency accrued", features["fee_delinquency_days"] > 100,
           f"days={features['fee_delinquency_days']}")
     check("average score recorded", features["avg_score"] == 35.0,
@@ -124,7 +158,7 @@ if features:
 
 # 5. risk model scored the student from those features.
 scores = wait_for("risk score produced", lambda: [
-    s for s in call(REPORT, "/risk/latest", token=token) if s["student_id"] == student
+    s for s in call(REPORT, "/risk/latest?limit=100", token=token) if s["student_id"] == student
 ])
 if scores:
     latest = scores[0]
@@ -162,13 +196,21 @@ outcome = call(FEEDBACK, "/outcomes", {
     "passed": False, "dropped": False,
 })
 check("outcome recorded", bool(outcome.get("id")))
-training = call(FEEDBACK, "/training-data")
+training = call(FEEDBACK, f"/training-data?limit=100&tenant_id={tenant}")
 check("training data joins features and outcomes", any(
     row["student_id"] == student for row in training), f"rows={len(training)}")
 retrained = call(MODEL, "/retrain", {}, method="POST")
 check("model retrained with feedback", retrained["retrained"] and
       retrained["metadata"]["feedback_rows"] > 0,
       f"auc={retrained['metadata']['holdout_auc']} feedback={retrained['metadata']['feedback_rows']}")
+
+# Negative checks: non-finite model inputs and negative pagination must be rejected.
+status = status_of(MODEL, "/predict", {"attendance_pct": float("nan")})
+check("NaN input rejected", status == 422, f"status={status}")
+status = status_of(REPORT, "/risk/latest?limit=-5")
+check("negative limit rejected", status == 422, f"status={status}")
+status = status_of(FEEDBACK, "/outcomes", {"student_id": "probe"})
+check("missing tenant rejected", status == 422, f"status={status}")
 
 print("pipeline verification passed" if not failures else f"{failures} checks failed")
 raise SystemExit(1 if failures else 0)

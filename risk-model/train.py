@@ -23,11 +23,11 @@ def synthetic(n: int = 5000, seed: int = SEED):
     # Latent risk: low attendance and unpaid fees hurt most; being below the batch
     # average and ranking poorly add a smaller amount. Noise keeps the task realistic.
     logit = (
-        -2.4
+        -1.8
         + 3.0 * (100 - attendance) / 100
-        + 1.6 * delinquency / 90
-        + 0.9 * (-trend) / 40
-        + 0.8 * rank
+        + 1.8 * delinquency / 90
+        + 0.6 * (-trend) / 40
+        - 0.3 * rank
         + rng.normal(0, 0.35, n)
     )
     prob = 1 / (1 + np.exp(-logit))
@@ -43,17 +43,15 @@ def feedback_rows():
     try:
         from common.db import EngineHolder, Outcome
 
-        with EngineHolder.session() as db:
-            rows = db.query(Outcome).limit(20000).all()
-        data, labels = [], []
-        for row in rows:
-            # Unknown feature values are filled by the pipeline's latest feature row.
-            from common.db import StudentFeature
+        from common.db import StudentFeature
 
-            with EngineHolder.session() as db:
-                f = db.get(StudentFeature, row.student_id)
-            if not f:
-                continue
+        with EngineHolder.session() as db:
+            rows = (db.query(Outcome, StudentFeature)
+                    .join(StudentFeature, (Outcome.tenant_id == StudentFeature.tenant_id) &
+                          (Outcome.student_id == StudentFeature.student_id))
+                    .order_by(Outcome.recorded_at.desc()).limit(20000).all())
+        data, labels = [], []
+        for row, f in rows:
             data.append([f.attendance_pct, f.fee_delinquency_days,
                          f.mark_trend_vs_batch, f.batch_rank])
             labels.append(1 if (row.dropped or not row.passed) else 0)
@@ -91,14 +89,18 @@ def main():
     prob = model.predict_proba(X[test])[:, 1]
     auc = float((_auc(y[test], prob)))
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    model.save_model(str(MODEL_PATH))
-    META_PATH.write_text(json.dumps({
+    tmp_model = MODEL_PATH.with_name("risk_model.tmp.json")
+    tmp_meta = MODEL_PATH.with_name("risk_model.meta.tmp.json")
+    model.save_model(str(tmp_model))
+    tmp_meta.write_text(json.dumps({
         "features": FEATURES,
         "rows": int(len(y)),
         "feedback_rows": int(len(yf)),
         "holdout_auc": round(auc, 4),
         "seed": SEED,
     }, indent=2))
+    os.replace(tmp_model, MODEL_PATH)
+    os.replace(tmp_meta, META_PATH)
     print(f"trained on {len(y)} rows (feedback={len(yf)}), holdout AUC={auc:.3f}")
 
 
