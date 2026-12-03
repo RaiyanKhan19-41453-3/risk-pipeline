@@ -28,6 +28,12 @@ coaching platform  ──(transactional outbox → Kafka)──►  feature-pipe
 | `report-svc` | 8004 | JSON APIs and a small dashboard at `/` |
 | `feedback-svc` | 8005 | Teacher interventions, outcomes and training-data export |
 
+## Screenshot
+
+| Risk trends dashboard (`report-svc`, `http://localhost:8004/`) |
+| --- |
+| ![Risk trends dashboard](docs/screenshots/risk-dashboard.png) |
+
 ## Features and model
 
 The feature row contains four signals: **attendance %**, **fee delinquency days**, **mark trend vs
